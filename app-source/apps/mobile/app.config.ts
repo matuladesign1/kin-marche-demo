@@ -9,7 +9,7 @@ const base = {
   "name": demoBuild ? "Kin Marché — DEMO" : "Kin Marché en ligne",
   "slug": "kin-marche-en-ligne",
   "scheme": demoBuild ? "kinmarche-demo" : "kinmarche",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "orientation": "portrait",
   "icon": "./assets/images/icon.png",
   "userInterfaceStyle": "automatic",

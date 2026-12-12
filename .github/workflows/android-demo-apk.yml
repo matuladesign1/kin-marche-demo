@@ -1,49 +1,73 @@
 name: APK Android — DEMO commerciale
 
+# Construit l'APK DEMO de Kin Marché en ligne, le teste au lancement sur des téléphones virtuels
+# Android 7, 11 et 14, puis le publie dans « Releases ».
+# Sources : dossier app-source/ (à défaut, l'archive KinMarche-DEMO-source-prepare.zip).
+# Lien qui donne toujours la dernière version testée :
+# https://github.com/matuladesign1/kin-marche-demo/releases/latest/download/KinMarche-DEMO.apk
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'app-source/**'
+      - '.github/workflows/android-demo-apk.yml'
+      - '.github/scripts/android-launch-test.sh'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: android-demo-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   demo-apk:
-    name: Construire l'APK DEMO isolé
+    # « publication » : le fichier pour les téléphones (ARM).
+    # « tests » : la même application pour les téléphones virtuels (x86_64).
+    name: Construire l'APK DEMO (${{ matrix.nom }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
+    strategy:
+      matrix:
+        include:
+          - nom: publication
+            abis: arm64-v8a,armeabi-v7a
+            artefact: apk-demo
+          - nom: tests
+            abis: x86_64
+            artefact: apk-demo-x86_64
     env:
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.DEMO_SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.DEMO_SUPABASE_ANON_KEY }}
       DEMO_BUILD: 'true'
       NODE_ENV: production
+      EXPO_NO_TELEMETRY: 1
       GOOGLE_MAPS_ANDROID_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_KEY }}
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Restaurer les sources de l'application depuis l'archive
+      - name: Restaurer les sources de l'application
         shell: bash
         run: |
           set -euo pipefail
-          ARCHIVE="KinMarche-DEMO-source-prepare.zip"
-          test -f "$ARCHIVE" || { echo "::error::Archive source absente: $ARCHIVE"; exit 1; }
-          mkdir -p .demo-extract
-          unzip -oq "$ARCHIVE" -d .demo-extract
-
-          MOBILE_PACKAGE="$(find .demo-extract -type f -path '*/apps/mobile/package.json' -print -quit)"
-          if [ -z "$MOBILE_PACKAGE" ]; then
-            echo "::error::Le ZIP ne contient pas apps/mobile/package.json."
-            echo "Fichiers package.json présents dans l'archive :"
-            find .demo-extract -name package.json -print | head -50
-            exit 1
+          if [ -f app-source/apps/mobile/package.json ]; then
+            echo "Sources : dossier app-source/"
+            cp -a app-source/. .
+          else
+            ARCHIVE="KinMarche-DEMO-source-prepare.zip"
+            test -f "$ARCHIVE" || { echo "::error::Sources absentes (ni app-source/, ni $ARCHIVE)"; exit 1; }
+            mkdir -p .demo-extract
+            unzip -oq "$ARCHIVE" -d .demo-extract
+            MOBILE_PACKAGE="$(find .demo-extract -type f -path '*/apps/mobile/package.json' -print -quit)"
+            test -n "$MOBILE_PACKAGE" || { echo "::error::Le ZIP ne contient pas apps/mobile/package.json."; exit 1; }
+            SOURCE_ROOT="${MOBILE_PACKAGE%/apps/mobile/package.json}"
+            echo "Sources : archive, racine $SOURCE_ROOT"
+            cp -a "$SOURCE_ROOT"/. .
           fi
-
-          SOURCE_ROOT="${MOBILE_PACKAGE%/apps/mobile/package.json}"
-          echo "Racine des sources détectée : $SOURCE_ROOT"
-          cp -a "$SOURCE_ROOT"/. .
-
-          test -f apps/mobile/package.json || { echo "::error::apps/mobile/package.json absent après extraction"; exit 1; }
-          test -d supabase/migrations || { echo "::error::supabase/migrations absent après extraction"; exit 1; }
+          test -f apps/mobile/package.json || { echo "::error::apps/mobile/package.json absent"; exit 1; }
+          test -d supabase/migrations || { echo "::error::supabase/migrations absent"; exit 1; }
 
       - uses: actions/setup-node@v4
         with:
@@ -54,14 +78,23 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ matrix.nom }}-${{ hashFiles('app-source/apps/mobile/package.json') }}
+          restore-keys: gradle-${{ runner.os }}-${{ matrix.nom }}-
+
       - name: Vérifier les secrets du backend DEMO
         run: |
           test -n "$EXPO_PUBLIC_SUPABASE_URL" || (echo "DEMO_SUPABASE_URL manquant" && exit 1)
           test -n "$EXPO_PUBLIC_SUPABASE_ANON_KEY" || (echo "DEMO_SUPABASE_ANON_KEY manquant" && exit 1)
           test "$EXPO_PUBLIC_SUPABASE_URL" = "https://jshkcaunoxjnybnvausk.supabase.co" || (echo "URL non conforme au projet Kin-marche-demo" && exit 1)
 
+      # Une seule fois (compilation « publication ») : mise à jour du schéma du backend DEMO.
       - name: Vérifier les secrets Supabase DEMO et préparer le schéma
-        working-directory: .
+        if: matrix.nom == 'publication'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           DEMO_DB_PASSWORD: ${{ secrets.DEMO_SUPABASE_DB_PASSWORD }}
@@ -74,35 +107,121 @@ jobs:
           npx --yes supabase@latest db push --linked --yes
 
       - name: Vérifier le backend DEMO
-        working-directory: .
+        if: matrix.nom == 'publication'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: npx --yes supabase@latest db lint --linked --fail-on error
 
       - name: Installer les dépendances
-        working-directory: .
         run: cd apps/mobile && npm install --no-audit --no-fund && npx expo install --fix
 
+      - name: Vérifier le code de l'application
+        run: cd apps/mobile && npx tsc --noEmit
+
       - name: Générer le projet Android natif
-        working-directory: .
         run: cd apps/mobile && npx expo prebuild --platform android --no-install
 
       - name: Compiler l'APK DEMO
-        working-directory: .
-        run: cd apps/mobile/android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+        run: >-
+          cd apps/mobile/android && ./gradlew assembleRelease --no-daemon
+          -PreactNativeArchitectures=${{ matrix.abis }}
+          "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g"
 
-      - name: Renommer l'APK
-        working-directory: .
-        run: cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "KinMarche-DEMO-${{ github.run_number }}.apk"
+      - name: Préparer le fichier
+        run: |
+          mkdir -p dist
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk dist/KinMarche-DEMO.apk
+          ls -la dist
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artefact }}
+          path: dist/KinMarche-DEMO.apk
+          retention-days: 30
+
+  lancement:
+    name: Test de lancement (Android ${{ matrix.android }})
+    needs: demo-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - android: '14, fichier publié'
+            api-level: 34
+            artefact: apk-demo
+          - android: '11'
+            api-level: 30
+            artefact: apk-demo-x86_64
+          - android: '7'
+            api-level: 24
+            artefact: apk-demo-x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artefact }}
+          path: apk
+      - name: Activer l'accélération matérielle
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Ouvrir l'application sur un téléphone virtuel
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash .github/scripts/android-launch-test.sh
+      - name: Regrouper les captures
+        if: always()
+        run: cd test-lancement 2>/dev/null && zip -qr "../test-lancement-android-api${{ matrix.api-level }}.zip" . || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-lancement-android-api${{ matrix.api-level }}
+          path: test-lancement-android-api${{ matrix.api-level }}.zip
+          retention-days: 14
+
+  publication:
+    name: Publication du lien
+    needs: [demo-apk, lancement]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk-demo
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-lancement-android-api*
+          path: tests
+          merge-multiple: true
       - name: Publier une Release DEMO
-        working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          VERSION=$(node -p "require('./app-source/apps/mobile/package.json').version")
           TAG="demo-${{ github.run_number }}"
-          gh release create "$TAG" "KinMarche-DEMO-${{ github.run_number }}.apk" \
-            --target "${{ github.sha }}" --prerelease \
-            --title "Kin Marché — DEMO commerciale n°${{ github.run_number }}" \
-            --notes "APK de démonstration isolé. Aucun paiement réel n'est activé."
-            
+          cp dist/KinMarche-DEMO.apk "dist/KinMarche-DEMO-$VERSION-${{ github.run_number }}.apk"
+          cat > /tmp/notes.md <<EOF
+          Kin Marché en ligne $VERSION, version de démonstration (aucun paiement réel n'est activé).
+
+          1. Sur le téléphone Android (7.0 ou plus récent), téléchargez **KinMarche-DEMO.apk** ci-dessous.
+          2. Ouvrez le fichier, puis autorisez l'installation si Android le demande. Elle remplace la version précédente.
+
+          Testée au lancement sur Android 7, 11 et 14 (captures dans les fichiers test-lancement). Commit ${{ github.sha }}.
+          EOF
+          gh release create "$TAG" dist/KinMarche-DEMO.apk "dist/KinMarche-DEMO-$VERSION-${{ github.run_number }}.apk" tests/*.zip \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Kin Marché en ligne $VERSION — DEMO n°${{ github.run_number }}" \
+            --notes-file /tmp/notes.md \
+            --latest
