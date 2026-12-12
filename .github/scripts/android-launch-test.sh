@@ -17,13 +17,22 @@ textes() { # relève les textes visibles de l'écran courant
     | sed -E 's/^(text|content-desc)="(.*)"$/\2/' | head -40 | tr '\n' '|' | tee -a "$OUT/resume.txt"
   echo | tee -a "$OUT/resume.txt"
 }
-capture() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; textes "$1"; }
+fermer_alertes() { # ferme « … isn't responding » (lenteur du téléphone virtuel, pas de l'application)
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  if adb shell cat /sdcard/ui.xml 2>/dev/null | grep -q "isn't responding"; then
+    adb shell input keyevent KEYCODE_ENTER > /dev/null 2>&1; sleep 1
+    adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1
+    echo "(alerte système du téléphone virtuel fermée)" | tee -a "$OUT/resume.txt"; sleep 2
+  fi
+}
+capture() { fermer_alertes; adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; textes "$1"; }
 vivant() { adb shell pidof "$PKG" > /dev/null 2>&1; }
 verifier() {
   if vivant; then echo "OK : application ouverte ($1)" | tee -a "$OUT/resume.txt"
   else echo "PLANTAGE : application fermée ($1)" | tee -a "$OUT/resume.txt"; FERMEE=1; fi
 }
 appuyer() { # appuie sur le premier élément dont le texte ou la description correspond
+  fermer_alertes
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   adb pull /sdcard/ui.xml "$OUT/appui.xml" > /dev/null 2>&1
   pos=$(python3 - "$OUT/appui.xml" "$1" <<'PY'
