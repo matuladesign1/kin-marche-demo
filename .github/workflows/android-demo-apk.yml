@@ -133,10 +133,13 @@ jobs:
       - name: Générer le projet Android natif
         run: cd apps/mobile && npx expo prebuild --platform android --no-install
 
+      # Bibliothèques natives compressées et extraites à l'installation : fichier plus léger,
+      # et chargement fiable sur tous les téléphones (y compris le test Android 14).
       - name: Compiler l'APK DEMO
         run: >-
           cd apps/mobile/android && ./gradlew assembleRelease --no-daemon
           -PreactNativeArchitectures=${{ matrix.abis }}
+          -Pexpo.useLegacyPackaging=true
           "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g"
 
       - name: Préparer le fichier
