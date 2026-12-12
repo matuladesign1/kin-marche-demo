@@ -61,8 +61,9 @@ function CapsuleTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
     if (first.current) { x.setValue(target); first.current = false; return; }
     Animated.spring(x, { toValue: target, useNativeDriver: true, speed: 14, bounciness: 8 }).start();
   }, [state.index, slot, x]);
-  // La barre passe au-dessus de la barre de navigation du téléphone (boutons ou geste).
-  const bottom = Math.max(insets.bottom, 8);
+  // La barre passe au-dessus de la barre de navigation du téléphone (boutons ou geste),
+  // avec un petit espace sous la capsule pour qu'elle ne touche pas les boutons du téléphone.
+  const bottom = insets.bottom + 8;
   return (
     <View style={{ backgroundColor: colors.surface, paddingTop: 6, paddingBottom: bottom, paddingHorizontal: 12 }}>
       <View onLayout={(e) => setW(e.nativeEvent.layout.width)}
