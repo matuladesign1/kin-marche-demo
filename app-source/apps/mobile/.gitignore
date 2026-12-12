@@ -1,0 +1,18 @@
+node_modules/
+.expo/
+dist/
+web-build/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.env
+.env.*
+!.env.example
+android/
+# Modules natifs de l'application (pas le dossier android généré)
+!/modules/*/android/
+ios/
+google-services.json
+GoogleService-Info.plist
